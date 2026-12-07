@@ -2,6 +2,7 @@ import { EmailMessage } from "cloudflare:email";
 import { contentJson, fromHono, OpenAPIRoute } from "chanfana";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
+import { parse } from "hono/utils/cookie";
 import PostalMime from "postal-mime";
 import { z } from "zod";
 import { buildMimeMessage } from "./mime-builder";
@@ -16,6 +17,7 @@ import {
 	PostRevokeAccess,
 	PutUser,
 } from "./routes/auth";
+import { custosSessionCookie, handleCustosLogin } from "./routes/custos";
 import { PostForwardEmail, PostReplyEmail } from "./routes/reply-forward";
 import type { EmailExplorerOptions, Env, Session } from "./types";
 
@@ -64,6 +66,7 @@ const AppSettingsResponseSchema = z.object({
 	auth: z.object({
 		enabled: z.boolean(),
 		registerEnabled: z.boolean(),
+		custosEnabled: z.boolean().optional(),
 	}),
 	accountRecovery: z.object({
 		enabled: z.boolean(),
@@ -527,6 +530,10 @@ class PostEmail extends OpenAPIRoute {
 
 		// Normalize 'to' to string (EmailMessage expects string)
 		const toStr = Array.isArray(to) ? to[0] : to;
+
+		if (c.env.config?.custos && from !== mailboxId) {
+			return c.json({ error: "Choose your own mailbox as the sender." }, 400);
+		}
 
 		// Build MIME message using Workers-compatible builder
 		const mimeMessage = buildMimeMessage({
@@ -1531,6 +1538,7 @@ class GetAppSettings extends OpenAPIRoute {
 			auth: {
 				enabled: authEnabled,
 				registerEnabled,
+				...(config.custos ? { custosEnabled: true } : {}),
 			},
 			accountRecovery: {
 				enabled: accountRecoveryEnabled,
@@ -1540,7 +1548,14 @@ class GetAppSettings extends OpenAPIRoute {
 }
 
 // Helper function to extract session token
-function getSessionToken(request: Request): string | null {
+function getSessionToken(request: Request, env: Env): string | null {
+	if (env.config?.custos) {
+		return (
+			parse(request.headers.get("Cookie") ?? "", custosSessionCookie)[
+				custosSessionCookie
+			] ?? null
+		);
+	}
 	// Try Authorization header first
 	const authHeader = request.headers.get("Authorization");
 	if (authHeader?.startsWith("Bearer ")) {
@@ -1562,7 +1577,7 @@ async function validateSession(
 	request: Request,
 	env: Env,
 ): Promise<Session | null> {
-	const token = getSessionToken(request);
+	const token = getSessionToken(request, env);
 	if (!token) return null;
 
 	const authId = env.MAILBOX.idFromName("AUTH");
@@ -1670,21 +1685,22 @@ async function streamToArrayBuffer(stream: ReadableStream, streamSize: number) {
 async function receiveEmail(
 	event: { raw: ReadableStream; rawSize: number },
 	env: Env,
-	_ctx: ExecutionContext,
+	envelopeRecipient?: string,
 ) {
 	const rawEmail = await streamToArrayBuffer(event.raw, event.rawSize);
 	const parser = new PostalMime();
 	const parsedEmail = await parser.parse(rawEmail);
 
 	if (
-		!parsedEmail.to ||
-		parsedEmail.to.length === 0 ||
-		!parsedEmail.to[0].address
+		!envelopeRecipient &&
+		(!parsedEmail.to ||
+			parsedEmail.to.length === 0 ||
+			!parsedEmail.to[0].address)
 	) {
 		throw new Error("received email with empty to");
 	}
 
-	const mailboxId = parsedEmail.to[0].address;
+	const mailboxId = envelopeRecipient ?? parsedEmail.to?.[0]?.address ?? "";
 	const messageId = crypto.randomUUID();
 
 	const key = `mailboxes/${mailboxId}.json`;
@@ -1735,7 +1751,7 @@ async function receiveEmail(
 			id: messageId,
 			subject: parsedEmail.subject || "",
 			sender: parsedEmail.from?.address || "",
-			recipient: parsedEmail.to[0].address,
+			recipient: mailboxId,
 			date: new Date().toISOString(),
 			body: parsedEmail.html || parsedEmail.text || "",
 			in_reply_to: inReplyTo,
@@ -1766,11 +1782,20 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 
 	return {
 		async email(
-			event: { raw: ReadableStream; rawSize: number },
+			event: {
+				raw: ReadableStream;
+				rawSize: number;
+				to?: string;
+				setReject?: (reason: string) => void;
+			},
 			env: Env,
-			context: ExecutionContext,
 		) {
-			await receiveEmail(event, env, context);
+			const mailbox = options.custos?.mailbox;
+			if (mailbox && event.to?.toLowerCase() !== mailbox) {
+				event.setReject?.("Unknown mailbox");
+				return;
+			}
+			await receiveEmail(event, env, mailbox);
 		},
 		async fetch(request: Request, env: Env, context: ExecutionContext) {
 			// Make options available to routes via env
@@ -1778,6 +1803,24 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 
 			// Create a new request with context for middleware
 			const url = new URL(request.url);
+			if (options.custos) {
+				if (url.pathname.startsWith("/api/v1/auth/custos/")) {
+					return handleCustosLogin(request, env, options.custos);
+				}
+				const authPath = url.pathname.replace(/\/+$/, "");
+				if (
+					[
+						"/api/v1/auth/login",
+						"/api/v1/auth/register",
+						"/api/v1/auth/forgot-password",
+						"/api/v1/auth/reset-password",
+						"/api/v1/debug/create-mailbox",
+					].includes(authPath) ||
+					(authPath === "/api/v1/mailboxes" && request.method === "POST")
+				) {
+					return new Response(null, { status: 404 });
+				}
+			}
 
 			// Check if auth is required (either globally enabled or auth-specific routes)
 			// Auth is enforced by default (when enabled is undefined) unless explicitly disabled

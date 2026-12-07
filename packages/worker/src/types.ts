@@ -3,6 +3,12 @@ export interface EmailExplorerOptions {
 		enabled?: boolean;
 		registerEnabled?: boolean;
 	};
+	custos?: {
+		issuer: string;
+		clientId: string;
+		origin: string;
+		mailbox: string;
+	};
 	accountRecovery?: {
 		fromEmail: string;
 	};
@@ -28,5 +34,6 @@ export type Env = {
 	MAILBOX: DurableObjectNamespace<import("./durableObject/index").MailboxDO>;
 	BUCKET: R2Bucket;
 	SEND_EMAIL: SendEmail;
+	CUSTOS_PILOT_OWNER_EMAIL?: string;
 	config?: EmailExplorerOptions;
 };

@@ -14,7 +14,7 @@ apiClient.interceptors.request.use(
 		if (session) {
 			try {
 				const parsed = JSON.parse(session);
-				config.headers.Authorization = `Bearer ${parsed.id}`;
+				if (parsed.id) config.headers.Authorization = `Bearer ${parsed.id}`;
 			} catch (e) {
 				// Invalid session, ignore
 			}
@@ -31,7 +31,10 @@ apiClient.interceptors.response.use(
 		if (error.response?.status === 401) {
 			// Clear auth and redirect to login
 			localStorage.removeItem("session");
-			if (window.location.pathname !== "/login") {
+			if (
+				error.config?.url !== "/api/v1/auth/me" &&
+				window.location.pathname !== "/login"
+			) {
 				window.location.href = "/login";
 			}
 		}

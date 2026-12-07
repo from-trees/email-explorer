@@ -106,9 +106,12 @@ const router = createRouter({
 	],
 });
 
-// Navigation guard for authentication
+// Restore the current browser session before navigating after the Custos redirect.
+let initialAuth: Promise<boolean> | undefined;
 router.beforeEach(async (to, _from, next) => {
 	const authStore = useAuthStore();
+	initialAuth ??= authStore.checkAuth();
+	await initialAuth;
 	const isPublicRoute = to.meta.public === true;
 	const requiresAuth = to.meta.requiresAuth !== false; // Auth required by default
 	const requiresAdmin = to.meta.requiresAdmin === true;

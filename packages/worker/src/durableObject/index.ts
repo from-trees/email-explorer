@@ -186,6 +186,74 @@ export class MailboxDO extends DurableObject<Env> {
 
 		if (!isValid) return null;
 
+		return this.#createSession(
+			String(user.id),
+			String(user.email),
+			user.is_admin === 1,
+		);
+	}
+
+	async loginCustosPilot(
+		issuer: string,
+		subject: string,
+		email: string,
+		approvedEmail: string | undefined,
+		mailbox: string,
+	): Promise<Session | null> {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		const sql = this.ctx.storage.sql;
+		return this.ctx.storage.transactionSync(() => {
+			const linked = sql
+				.exec<{ issuer: string; subject: string; user_id: string }>(
+					"SELECT issuer, subject, user_id FROM custos_pilot_identity WHERE id = 1",
+				)
+				.toArray()[0];
+			if (linked) {
+				if (linked.issuer !== issuer || linked.subject !== subject) return null;
+				// Preserve the mailbox assignment when the primary sign-in email changes.
+				const user = sql
+					.exec<{ email: string }>(
+						"SELECT email FROM users WHERE id = ?",
+						linked.user_id,
+					)
+					.toArray()[0];
+				return user
+					? this.#createSession(linked.user_id, user.email, false)
+					: null;
+			}
+
+			if (
+				!approvedEmail ||
+				email.toLowerCase() !== approvedEmail.trim().toLowerCase()
+			) {
+				return null;
+			}
+			const userId = crypto.randomUUID();
+			const now = Date.now();
+			sql.exec(
+				"INSERT INTO users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				userId,
+				email,
+				"custos-only",
+				now,
+				now,
+			);
+			sql.exec(
+				"INSERT INTO custos_pilot_identity (id, issuer, subject, user_id) VALUES (1, ?, ?, ?)",
+				issuer,
+				subject,
+				userId,
+			);
+			sql.exec(
+				"INSERT INTO user_mailboxes (user_id, mailbox_id, role) VALUES (?, ?, 'owner')",
+				userId,
+				mailbox,
+			);
+			return this.#createSession(userId, email, false);
+		});
+	}
+
+	#createSession(userId: string, email: string, isAdmin: boolean): Session {
 		// Create session (30 days expiry)
 		const sessionId = this.#generateToken();
 		const now = Date.now();
@@ -196,7 +264,7 @@ export class MailboxDO extends DurableObject<Env> {
 				tableName: "sessions",
 				data: {
 					id: sessionId,
-					user_id: String(user.id),
+					user_id: userId,
 					expires_at: expiresAt,
 					created_at: now,
 				},
@@ -205,9 +273,9 @@ export class MailboxDO extends DurableObject<Env> {
 
 		return {
 			id: sessionId,
-			userId: String(user.id),
-			email: String(user.email),
-			isAdmin: user.is_admin === 1,
+			userId,
+			email,
+			isAdmin,
 			expiresAt,
 		};
 	}

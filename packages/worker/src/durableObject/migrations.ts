@@ -94,4 +94,15 @@ export const authMigrations: Migration[] = [
             CREATE INDEX idx_user_mailboxes_mailbox_id ON user_mailboxes(mailbox_id);
         `,
 	},
+	{
+		name: "2_custos_pilot_identity",
+		sql: `
+			CREATE TABLE custos_pilot_identity (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				issuer TEXT NOT NULL,
+				subject TEXT NOT NULL,
+				user_id TEXT NOT NULL REFERENCES users(id)
+			);
+		`,
+	},
 ];

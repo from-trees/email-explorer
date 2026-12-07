@@ -95,27 +95,16 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	async function checkAuth() {
-		if (!session.value) return false;
-
-		// Check if session is expired
-		if (session.value.expiresAt < Date.now()) {
-			await logout();
-			return false;
-		}
-
 		loading.value = true;
 		try {
 			const response = await api.getCurrentUser();
-			// Update session with fresh data
-			session.value = {
-				...session.value,
-				email: response.data.email,
-				isAdmin: response.data.isAdmin,
-			};
-			localStorage.setItem("session", JSON.stringify(session.value));
+			session.value = response.data;
+			localStorage.setItem("session", JSON.stringify(response.data));
 			return true;
-		} catch (_err) {
-			await logout();
+		} catch {
+			session.value = null;
+			localStorage.removeItem("session");
+			api.clearAuthToken();
 			return false;
 		} finally {
 			loading.value = false;
