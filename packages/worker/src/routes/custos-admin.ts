@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { isManagedAddress } from "../routing";
+import { isManagedAddress, mailboxDomain } from "../routing";
 import type { Env, Session } from "../types";
 
 const createSchema = z.object({ localPart: z.string().trim().toLowerCase() });
@@ -24,7 +24,7 @@ custosAdmin.use("*", async (c, next) => {
 			403,
 		);
 	}
-	c.set("domain", new URL(config.origin).hostname);
+	c.set("domain", mailboxDomain(config));
 	await next();
 });
 

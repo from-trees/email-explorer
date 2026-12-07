@@ -8,6 +8,8 @@ export interface EmailExplorerOptions {
 		clientId: string;
 		origin: string;
 		mailbox: string;
+		mailDomain?: string;
+		catchAllMailbox?: string;
 	};
 	outbound?: "smtp2go";
 	accountRecovery?: {

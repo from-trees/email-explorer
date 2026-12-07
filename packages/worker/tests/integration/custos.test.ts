@@ -194,3 +194,60 @@ it("rejects incoming mail for an unprovisioned envelope address", async () => {
 	expect(rejection).toBe("Unknown mailbox");
 	expect((await env.BUCKET.list({ prefix: "mailboxes/" })).objects).toEqual([]);
 });
+
+it("uses the mail domain for exact and catch-all delivery and preserves the envelope recipient", async () => {
+	const primary = "postmaster@example.com";
+	const catchAll = "unmatched@example.com";
+	const unknown = "typo+tag@example.com";
+	const worker = EmailExplorer({
+		custos: {
+			issuer,
+			clientId,
+			origin,
+			mailbox: primary,
+			mailDomain: "example.com",
+			catchAllMailbox: catchAll,
+		},
+	});
+	const raw = new TextEncoder().encode(
+		"From: Sender <sender@outside.example>\r\nTo: different@outside.example\r\nSubject: Test\r\n\r\nBody\r\n",
+	);
+	const reject = (reason: string) => {
+		throw new Error(reason);
+	};
+	for (const to of [primary, unknown]) {
+		await worker.email(
+			{
+				to,
+				raw: new Blob([raw]).stream(),
+				rawSize: raw.length,
+				setReject: reject,
+			},
+			bindings,
+		);
+	}
+
+	const primaryInbox = env.MAILBOX.get(env.MAILBOX.idFromName(primary));
+	const catchAllInbox = env.MAILBOX.get(env.MAILBOX.idFromName(catchAll));
+	expect(await primaryInbox.getEmails({ folder: "inbox" })).toMatchObject([
+		{ recipient: primary },
+	]);
+	expect(await catchAllInbox.getEmails({ folder: "inbox" })).toMatchObject([
+		{ recipient: unknown },
+	]);
+
+	let rejection: string | undefined;
+	await worker.email(
+		{
+			to: "typo@mail.example.com",
+			raw: new ReadableStream(),
+			rawSize: 0,
+			setReject: (reason) => {
+				rejection = reason;
+			},
+		},
+		bindings,
+	);
+	expect(rejection).toBe("Unknown mailbox");
+	expect(await catchAllInbox.getEmails({ folder: "inbox" })).toHaveLength(1);
+});
