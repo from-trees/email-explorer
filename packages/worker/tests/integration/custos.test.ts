@@ -145,10 +145,10 @@ it("signs the designated owner in and shows the message addressed to the SMTP en
 
 	const auth = env.MAILBOX.get(env.MAILBOX.idFromName("AUTH"));
 	expect(
-		await auth.loginCustosPilot(issuer, "different-id", email, email, mailbox),
+		await auth.loginCustos(issuer, "different-id", email, email, mailbox),
 	).toBeNull();
 	expect(
-		await auth.loginCustosPilot(
+		await auth.loginCustos(
 			issuer,
 			"owner-id",
 			"renamed@example.com",

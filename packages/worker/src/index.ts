@@ -19,7 +19,9 @@ import {
 	PutUser,
 } from "./routes/auth";
 import { custosSessionCookie, handleCustosLogin } from "./routes/custos";
+import { custosAdmin } from "./routes/custos-admin";
 import { PostForwardEmail, PostReplyEmail } from "./routes/reply-forward";
+import { isManagedAddress } from "./routing";
 import type { EmailExplorerOptions, Env, Session } from "./types";
 
 type AppContext = Context<{ Bindings: Env; Variables: { session?: Session } }>;
@@ -216,7 +218,7 @@ class GetMailboxes extends OpenAPIRoute {
 		});
 
 		// If no session (auth disabled) or user is admin, return all mailboxes
-		if (!session || session.isAdmin) {
+		if (!session || (session.isAdmin && !c.env.config?.custos)) {
 			return c.json(allMailboxes);
 		}
 
@@ -1612,6 +1614,7 @@ function requiresSession(pathname: string): boolean {
 
 const app = new Hono<{ Bindings: Env; Variables: { session?: Session } }>();
 app.use("/api/*", cors());
+app.route("/api/v1/custos-admin", custosAdmin);
 const openapi = fromHono(app);
 
 // Auth endpoints
@@ -1785,12 +1788,21 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 			},
 			env: Env,
 		) {
-			const mailbox = options.custos?.mailbox;
-			if (mailbox && event.to?.toLowerCase() !== mailbox) {
+			if (!options.custos) {
+				await receiveEmail(event, env);
+				return;
+			}
+			const address = event.to?.toLowerCase() ?? "";
+			const domain = new URL(options.custos.origin).hostname;
+			if (
+				!isManagedAddress(address, domain) ||
+				(address !== options.custos.mailbox &&
+					!(await env.BUCKET.head(`mailboxes/${address}.json`)))
+			) {
 				event.setReject?.("Unknown mailbox");
 				return;
 			}
-			await receiveEmail(event, env, mailbox);
+			await receiveEmail(event, env, address);
 		},
 		async fetch(request: Request, env: Env, context: ExecutionContext) {
 			// Make options available to routes via env
@@ -1811,7 +1823,10 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 						"/api/v1/auth/reset-password",
 						"/api/v1/debug/create-mailbox",
 					].includes(authPath) ||
-					(authPath === "/api/v1/mailboxes" && request.method === "POST")
+					authPath.startsWith("/api/v1/auth/admin/") ||
+					(authPath === "/api/v1/mailboxes" && request.method === "POST") ||
+					(request.method === "DELETE" &&
+						/^\/api\/v1\/mailboxes\/[^/]+$/.test(authPath))
 				) {
 					return new Response(null, { status: 404 });
 				}
@@ -1846,7 +1861,7 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 
 				// Middleware to check mailbox access for non-admin users
 				const checkMailboxAccess = async (c: any, next: any) => {
-					if (session.isAdmin) {
+					if (session.isAdmin && !options.custos) {
 						await next();
 						return;
 					}

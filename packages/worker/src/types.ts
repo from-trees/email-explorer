@@ -36,6 +36,9 @@ export type Env = {
 	BUCKET: R2Bucket;
 	SEND_EMAIL: SendEmail;
 	SMTP2GO_API_KEY?: string;
+	EMAIL_ROUTING_API_TOKEN?: string;
+	EMAIL_ROUTING_ZONE_ID?: string;
+	EMAIL_ROUTING_WORKER?: string;
 	CUSTOS_PILOT_OWNER_EMAIL?: string;
 	config?: EmailExplorerOptions;
 };

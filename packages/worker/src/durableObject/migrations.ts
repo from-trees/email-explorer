@@ -105,4 +105,20 @@ export const authMigrations: Migration[] = [
 			);
 		`,
 	},
+	{
+		name: "3_custos_mailbox_assignments",
+		sql: `
+			CREATE TABLE custos_identities (
+				issuer TEXT NOT NULL,
+				subject TEXT NOT NULL,
+				user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+				PRIMARY KEY (issuer, subject)
+			);
+			INSERT INTO custos_identities (issuer, subject, user_id)
+				SELECT issuer, subject, user_id FROM custos_pilot_identity;
+			UPDATE users SET is_admin = 1
+				WHERE id IN (SELECT user_id FROM custos_pilot_identity);
+			CREATE INDEX idx_users_email_normalized ON users (LOWER(email));
+		`,
+	},
 ];
