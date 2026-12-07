@@ -9,6 +9,7 @@ export interface EmailExplorerOptions {
 		origin: string;
 		mailbox: string;
 	};
+	outbound?: "smtp2go";
 	accountRecovery?: {
 		fromEmail: string;
 	};
@@ -34,6 +35,7 @@ export type Env = {
 	MAILBOX: DurableObjectNamespace<import("./durableObject/index").MailboxDO>;
 	BUCKET: R2Bucket;
 	SEND_EMAIL: SendEmail;
+	SMTP2GO_API_KEY?: string;
 	CUSTOS_PILOT_OWNER_EMAIL?: string;
 	config?: EmailExplorerOptions;
 };

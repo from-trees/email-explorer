@@ -6,6 +6,7 @@ import { parse } from "hono/utils/cookie";
 import PostalMime from "postal-mime";
 import { z } from "zod";
 import { buildMimeMessage } from "./mime-builder";
+import { sendMailboxMessage } from "./outbound";
 import {
 	GetMe,
 	GetUsers,
@@ -531,12 +532,7 @@ class PostEmail extends OpenAPIRoute {
 		// Normalize 'to' to string (EmailMessage expects string)
 		const toStr = Array.isArray(to) ? to[0] : to;
 
-		if (c.env.config?.custos && from !== mailboxId) {
-			return c.json({ error: "Choose your own mailbox as the sender." }, 400);
-		}
-
-		// Build MIME message using Workers-compatible builder
-		const mimeMessage = buildMimeMessage({
+		const failure = await sendMailboxMessage(c.env, mailboxId, {
 			from,
 			to,
 			subject,
@@ -553,13 +549,7 @@ class PostEmail extends OpenAPIRoute {
 			references: references,
 		});
 
-		const message = new EmailMessage(from, toStr, mimeMessage);
-
-		try {
-			await c.env.SEND_EMAIL.send(message);
-		} catch (e) {
-			return c.json({ error: (e as Error).message }, 500);
-		}
+		if (failure) return c.json({ error: failure.error }, failure.status);
 
 		const messageId = crypto.randomUUID();
 
@@ -572,7 +562,9 @@ class PostEmail extends OpenAPIRoute {
 			for (const att of attachments) {
 				const attachmentId = crypto.randomUUID();
 				const key = `attachments/${messageId}/${attachmentId}/${att.filename}`;
-				const decoded = atob(att.content);
+				const decoded = Uint8Array.from(atob(att.content), (byte) =>
+					byte.charCodeAt(0),
+				);
 				await c.env.BUCKET.put(key, decoded);
 				attachmentData.push({
 					id: attachmentId,
@@ -592,7 +584,10 @@ class PostEmail extends OpenAPIRoute {
 				id: messageId,
 				subject,
 				sender: from,
-				recipient: toStr,
+				recipient:
+					c.env.config?.outbound === "smtp2go" && Array.isArray(to)
+						? to.join(", ")
+						: toStr,
 				date: new Date().toISOString(),
 				body: html || text || "",
 				in_reply_to: in_reply_to || null,
