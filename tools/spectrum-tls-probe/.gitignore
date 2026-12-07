@@ -1,0 +1,5 @@
+.dev.vars*
+node_modules/
+test.key
+test.crt
+.wrangler/
