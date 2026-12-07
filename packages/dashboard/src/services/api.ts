@@ -14,7 +14,7 @@ apiClient.interceptors.request.use(
 		if (session) {
 			try {
 				const parsed = JSON.parse(session);
-				config.headers.Authorization = `Bearer ${parsed.id}`;
+				if (parsed.id) config.headers.Authorization = `Bearer ${parsed.id}`;
 			} catch (e) {
 				// Invalid session, ignore
 			}
@@ -31,7 +31,10 @@ apiClient.interceptors.response.use(
 		if (error.response?.status === 401) {
 			// Clear auth and redirect to login
 			localStorage.removeItem("session");
-			if (window.location.pathname !== "/login") {
+			if (
+				error.config?.url !== "/api/v1/auth/me" &&
+				window.location.pathname !== "/login"
+			) {
 				window.location.href = "/login";
 			}
 		}
@@ -62,6 +65,22 @@ export default {
 	clearAuthToken: () => {
 		delete apiClient.defaults.headers.common["Authorization"];
 	},
+
+	listCustosMailboxes: () =>
+		apiClient.get<{
+			domain: string;
+			mailboxes: { address: string; assignees: string[] }[];
+		}>("/api/v1/custos-admin/mailboxes"),
+	createCustosMailbox: (localPart: string) =>
+		apiClient.post<{ address: string }>("/api/v1/custos-admin/mailboxes", {
+			localPart,
+		}),
+	setCustosMailboxAccess: (address: string, email: string, grant: boolean) =>
+		apiClient.request({
+			method: grant ? "PUT" : "DELETE",
+			url: `/api/v1/custos-admin/mailboxes/${encodeURIComponent(address)}/assignments`,
+			data: { email },
+		}),
 
 	// Mailboxes
 	listMailboxes: () => apiClient.get("/api/v1/mailboxes"),

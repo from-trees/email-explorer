@@ -1,0 +1,26 @@
+{
+	"name": "from-trees-email-explorer",
+	"main": "from-trees.ts",
+	"compatibility_date": "2026-12-06",
+	"compatibility_flags": ["nodejs_compat", "enable_email_sending_queuing"],
+	"vars": {
+		"EMAIL_ROUTING_ZONE_ID": "8a9ec087edf1889e6ae3971200887a08",
+		"EMAIL_ROUTING_WORKER": "from-trees-email-explorer"
+	},
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [{ "pattern": "mail.from-trees.com", "custom_domain": true }],
+	"assets": {
+		"directory": "../dashboard/dist",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*"]
+	},
+	"r2_buckets": [
+		{ "binding": "BUCKET", "bucket_name": "from-trees-email-explorer" }
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "MAILBOX", "class_name": "MailboxDO" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["MailboxDO"] }]
+}

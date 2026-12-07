@@ -1,5 +1,6 @@
 <template>
-	<div class="container mx-auto p-4 sm:p-6 lg:p-8 max-w-7xl">
+	<CustosMailboxes v-if="settings?.auth.custosEnabled" />
+	<div v-else-if="settings" class="container mx-auto p-4 sm:p-6 lg:p-8 max-w-7xl">
 		<!-- Header -->
 		<div class="mb-8 flex items-center justify-between">
 			<div>
@@ -224,10 +225,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useAppSettings } from "@/composables/useAppSettings";
 import api from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
+import CustosMailboxes from "@/views/CustosMailboxes.vue";
 
 interface User {
 	id: string;
@@ -239,6 +242,7 @@ interface User {
 
 const router = useRouter();
 const authStore = useAuthStore();
+const { settings } = useAppSettings();
 
 // Check if user is admin
 if (!authStore.isAdmin) {
@@ -262,9 +266,9 @@ const accessLoading = ref(false);
 const accessError = ref("");
 const accessSuccess = ref("");
 
-onMounted(() => {
-	loadUsers();
-});
+watch(() => settings.value?.auth.custosEnabled ?? (settings.value ? false : undefined), (custosEnabled) => {
+	if (custosEnabled === false) loadUsers();
+}, { immediate: true });
 
 async function handleRegisterUser() {
 	registerLoading.value = true;

@@ -17,7 +17,16 @@
 					</span>
 				</p>
 			</div>
-			<form class="mt-8 space-y-6" @submit.prevent="handleLogin">
+			<div v-if="settings?.auth.custosEnabled" class="space-y-4">
+				<p v-if="custosError" role="alert" class="text-sm text-red-800">
+					Custos sign-in failed or this account has no mailbox access.
+				</p>
+				<a class="block w-full rounded-md bg-indigo-600 px-4 py-2 text-center text-sm font-medium text-white hover:bg-indigo-700"
+					href="/api/v1/auth/custos/login">
+					Sign in with Custos
+				</a>
+			</div>
+			<form v-else class="mt-8 space-y-6" @submit.prevent="handleLogin">
 				<div v-if="authStore.error" class="rounded-md bg-red-50 p-4">
 					<p class="text-sm text-red-800">{{ authStore.error }}</p>
 				</div>
@@ -76,7 +85,8 @@ import { useAuthStore } from "@/stores/auth";
 
 const router = useRouter();
 const authStore = useAuthStore();
-const { isRegistrationEnabled, isAccountRecoveryEnabled } = useAppSettings();
+const { settings, isRegistrationEnabled, isAccountRecoveryEnabled } = useAppSettings();
+const custosError = new URLSearchParams(window.location.search).has("custos_error");
 
 const email = ref("");
 const password = ref("");

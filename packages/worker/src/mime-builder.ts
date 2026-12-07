@@ -1,7 +1,7 @@
 // Simple MIME message builder for Cloudflare Workers
 // Replaces mimetext to avoid node:os dependency
 
-interface MimeMessageOptions {
+export interface MimeMessageOptions {
 	from: string;
 	to: string | string[];
 	subject: string;

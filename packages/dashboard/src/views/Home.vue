@@ -11,6 +11,7 @@
           <p v-if="authStore.isAdmin" class="text-xs text-indigo-600 dark:text-indigo-400 font-semibold">Admin</p>
         </div>
         <button
+          v-if="settings && !settings.auth.custosEnabled"
           @click="openCreateMailboxModal"
           class="px-4 py-2 text-sm font-medium text-white bg-green-600 border border-green-600 rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
         >
@@ -24,7 +25,7 @@
           to="/admin"
           class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
         >
-          Admin Panel
+          {{ settings?.auth.custosEnabled ? "Manage mailboxes" : "Admin Panel" }}
         </router-link>
         <button
           @click="handleLogout"
@@ -68,10 +69,13 @@
         </svg>
       </div>
       <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-3">No mailboxes found</h2>
-      <p class="text-gray-600 dark:text-gray-400 mb-6 max-w-md mx-auto">
+      <p v-if="settings?.auth.custosEnabled" class="text-gray-600 dark:text-gray-400">
+        Ask your webmail administrator to assign you a mailbox.
+      </p>
+      <p v-else class="text-gray-600 dark:text-gray-400 mb-6 max-w-md mx-auto">
         Get started by setting up email routing to send emails into this worker.
       </p>
-      <div class="bg-indigo-50 dark:bg-gray-800 rounded-lg p-6 max-w-2xl mx-auto border border-indigo-200 dark:border-gray-700">
+      <div v-if="settings && !settings.auth.custosEnabled" class="bg-indigo-50 dark:bg-gray-800 rounded-lg p-6 max-w-2xl mx-auto border border-indigo-200 dark:border-gray-700">
         <p class="text-gray-700 dark:text-gray-300 mb-2">
           To configure, you need to add a DNS record to your domain to allow Cloudflare to route your emails.
         </p>
@@ -160,6 +164,7 @@
 import { storeToRefs } from "pinia";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
+import { useAppSettings } from "@/composables/useAppSettings";
 import { useToast } from "@/composables/useToast";
 import api from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
@@ -168,6 +173,7 @@ import { useMailboxStore } from "@/stores/mailboxes";
 const router = useRouter();
 const mailboxStore = useMailboxStore();
 const authStore = useAuthStore();
+const { settings } = useAppSettings();
 const { mailboxes } = storeToRefs(mailboxStore);
 const { success: showSuccessToast, error: showErrorToast } = useToast();
 

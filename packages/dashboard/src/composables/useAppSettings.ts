@@ -5,6 +5,7 @@ interface AppSettings {
 	auth: {
 		enabled: boolean;
 		registerEnabled: boolean;
+		custosEnabled?: boolean;
 	};
 	accountRecovery: {
 		enabled: boolean;

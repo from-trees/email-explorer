@@ -1,7 +1,9 @@
 import { contentJson, OpenAPIRoute } from "chanfana";
 import type { Context } from "hono";
+import { deleteCookie, getCookie } from "hono/cookie";
 import { z } from "zod";
 import type { Env, Session } from "../types";
+import { custosSessionCookie } from "./custos";
 
 type AppContext = Context<{ Bindings: Env; Variables: { session?: Session } }>;
 
@@ -63,6 +65,7 @@ function getAuthDO(env: Env) {
 
 // Helper function to extract session token
 function getSessionToken(c: AppContext): string | null {
+	if (c.env.config?.custos) return getCookie(c, custosSessionCookie) ?? null;
 	// Try Authorization header first
 	const authHeader = c.req.header("Authorization");
 	if (authHeader?.startsWith("Bearer ")) {
@@ -203,10 +206,12 @@ export class PostLogout extends OpenAPIRoute {
 		}
 
 		// Clear cookie
-		c.header(
-			"Set-Cookie",
-			"session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0",
-		);
+		deleteCookie(c, c.env.config?.custos ? custosSessionCookie : "session", {
+			httpOnly: true,
+			secure: true,
+			sameSite: "Strict",
+			path: "/",
+		});
 
 		return c.json({ status: "logged out" });
 	}
@@ -234,7 +239,7 @@ export class GetMe extends OpenAPIRoute {
 		if (!session) {
 			return c.json({ error: "Unauthorized" }, 401);
 		}
-		return c.json(session);
+		return c.json(c.env.config?.custos ? { ...session, id: "" } : session);
 	}
 }
 
