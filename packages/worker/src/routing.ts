@@ -1,4 +1,10 @@
-import type { Env } from "./types";
+import type { EmailExplorerOptions, Env } from "./types";
+
+export function mailboxDomain(
+	config: NonNullable<EmailExplorerOptions["custos"]>,
+): string {
+	return config.mailDomain ?? new URL(config.origin).hostname;
+}
 
 export function isManagedAddress(address: string, domain: string): boolean {
 	const parts = address.split("@");
