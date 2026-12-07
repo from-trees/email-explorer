@@ -1,5 +1,6 @@
 import { EmailExplorer } from "./src/index";
 
+export { OpsMailProvisioning } from "./ops-mail-provisioning";
 export { MailboxDO } from "./src/durableObject/index";
 
 export default EmailExplorer({
