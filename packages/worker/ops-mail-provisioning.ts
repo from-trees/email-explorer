@@ -2,7 +2,13 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { isManagedAddress } from "./src/routing";
 import type { Env } from "./src/types";
 
-type Bindings = Env & { OPS_MAILBOX_SCOPES?: string };
+type Bindings = Env & { OPS_PERSONAL_MAIL_WORKSPACES?: string };
+const domain = "from-trees.com";
+const validId = (id: string): boolean => /^[-_A-Za-z0-9]{1,128}$/.test(id);
+const protectedAddresses = new Set([
+	`postmaster@${domain}`,
+	`unmatched@${domain}`,
+]);
 
 export class OpsMailProvisioning extends WorkerEntrypoint<Bindings> {
 	override fetch(request: Request): Promise<Response> {
@@ -18,72 +24,54 @@ export async function opsMailProvisioning(
 	const workspace = url.searchParams.get("workspace") ?? "";
 	const reply = (body: object, status = 200) =>
 		Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
-
-	if (
-		url.origin !== "https://mail.internal" ||
-		!/^[-_A-Za-z0-9]{1,128}$/.test(workspace)
-	)
+	if (url.origin !== "https://mail.internal" || !validId(workspace))
 		return reply({ error: "invalid_scope" }, 400);
 
-	let addresses: string[];
 	try {
-		const scopes: Record<string, unknown> = JSON.parse(
-			env.OPS_MAILBOX_SCOPES ?? "{}",
+		const configured: unknown = JSON.parse(
+			env.OPS_PERSONAL_MAIL_WORKSPACES ?? "[]",
 		);
-		const approved = Object.hasOwn(scopes, workspace)
-			? scopes[workspace]
-			: undefined;
-		if (
-			!Array.isArray(approved) ||
-			!approved.every(
-				(address) =>
-					typeof address === "string" &&
-					isManagedAddress(address, "from-trees.com"),
-			)
-		)
+		if (!Array.isArray(configured) || !configured.includes(workspace))
 			return reply({ error: "workspace_not_approved" }, 403);
-		addresses = [...new Set(approved)].sort();
 	} catch {
 		return reply({ error: "invalid_scope_configuration" }, 503);
 	}
 
 	if (request.method === "GET" && url.pathname === "/connection")
-		return reply({ scopeId: workspace, label: "From Trees Mail" });
-	if (url.pathname !== "/assignments")
+		return reply({
+			scopeId: workspace,
+			label: "From Trees personal mailboxes",
+		});
+	if (
+		url.pathname !== "/personal" ||
+		url.searchParams.get("scope") !== workspace
+	)
 		return reply({ error: "not_found" }, 404);
 
 	const email = url.searchParams.get("email")?.toLowerCase() ?? "";
-	if (email.length > 254 || !/^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(email))
-		return reply({ error: "invalid_email" }, 400);
-	const auth = env.MAILBOX.get(env.MAILBOX.idFromName("AUTH"));
-	if (request.method === "GET") {
-		const current = await auth.listCustosAssignments();
-		const assigned = new Set(
-			current.filter((row) => row.email === email).map((row) => row.mailbox_id),
-		);
-		return reply({
-			mailboxes: await Promise.all(
-				addresses.map(async (address) => ({
-					address,
-					assigned: assigned.has(address),
-					available: !!(await env.BUCKET.head(`mailboxes/${address}.json`)),
-				})),
-			),
-		});
-	}
+	const userId = url.searchParams.get("user") ?? "";
+	if (
+		!validId(userId) ||
+		!isManagedAddress(email, domain) ||
+		protectedAddresses.has(email)
+	)
+		return reply({ error: "invalid_personal_address" }, 400);
 
-	if (request.method !== "PUT" && request.method !== "DELETE")
+	const method = request.method;
+	if (method !== "GET" && method !== "PUT" && method !== "DELETE")
 		return reply({ error: "method_not_allowed" }, 405);
-	const mailbox = url.searchParams.get("mailbox") ?? "";
-	if (!addresses.includes(mailbox))
-		return reply({ error: "mailbox_not_delegated" }, 403);
-	if (request.method === "PUT") {
-		if (!(await env.BUCKET.head(`mailboxes/${mailbox}.json`)))
-			return reply({ error: "mailbox_not_found" }, 404);
-		if (!(await auth.assignCustosMailbox(mailbox, email)))
-			return reply({ error: "account_conflict" }, 409);
-	} else {
-		await auth.removeCustosMailboxAssignment(mailbox, email);
-	}
-	return reply({ address: mailbox, assigned: request.method === "PUT" });
+
+	const mailbox = env.MAILBOX.get(env.MAILBOX.idFromName(email));
+	const result = await mailbox.manageOpsPersonalMailbox(
+		workspace,
+		userId,
+		email,
+		domain,
+		method,
+	);
+	if (result.state === "unavailable")
+		return reply({ error: "mailbox_provisioning_unavailable" }, 503);
+	if (method !== "GET" && result.state === "conflict")
+		return reply({ error: "address_is_already_in_use" }, 409);
+	return reply(result);
 }

@@ -347,6 +347,108 @@ export class MailboxDO extends DurableObject<Env> {
 		);
 	}
 
+	async opsPersonalOwner(
+		workspace: string,
+		userId: string,
+		address: string,
+		reserve = false,
+	) {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		return this.ctx.storage.transactionSync(() => {
+			const sql = this.ctx.storage.sql;
+			sql.exec(`CREATE TABLE IF NOT EXISTS ops_personal_mailboxes (
+				workspace TEXT NOT NULL, user_id TEXT NOT NULL, address TEXT NOT NULL UNIQUE,
+				PRIMARY KEY(workspace,user_id)
+			)`);
+			const current = sql
+				.exec<{ workspace: string; user_id: string; address: string }>(
+					"SELECT * FROM ops_personal_mailboxes WHERE address=? OR (workspace=? AND user_id=?)",
+					address,
+					workspace,
+					userId,
+				)
+				.toArray();
+			if (current.length > 0) {
+				const row = current[0];
+				return current.length === 1 &&
+					row.address === address &&
+					row.workspace === workspace &&
+					row.user_id === userId
+					? "owned"
+					: "conflict";
+			}
+			if (!reserve) return "unclaimed";
+			sql.exec(
+				"INSERT INTO ops_personal_mailboxes (workspace,user_id,address) VALUES (?,?,?)",
+				workspace,
+				userId,
+				address,
+			);
+			return "owned";
+		});
+	}
+
+	async hasOpsPersonalAssignment(address: string) {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		return (
+			this.ctx.storage.sql
+				.exec(
+					`SELECT 1 FROM user_mailboxes m
+			JOIN users u ON u.id=m.user_id WHERE m.mailbox_id=? AND u.email=?`,
+					address,
+					address,
+				)
+				.toArray().length > 0
+		);
+	}
+
+	async manageOpsPersonalMailbox(
+		workspace: string,
+		userId: string,
+		address: string,
+		domain: string,
+		method: "GET" | "PUT" | "DELETE",
+	): Promise<{
+		address: string;
+		state: "unclaimed" | "active" | "revoked" | "conflict" | "unavailable";
+	}> {
+		if (
+			!this.ctx.id.equals(this.env.MAILBOX.idFromName(address)) ||
+			!isManagedAddress(address, domain)
+		)
+			return { address, state: "unavailable" };
+		return this.ctx.blockConcurrencyWhile(async () => {
+			const auth = this.env.MAILBOX.get(this.env.MAILBOX.idFromName("AUTH"));
+			let owner = await auth.opsPersonalOwner(workspace, userId, address);
+			const exists = !!(await this.env.BUCKET.head(
+				`mailboxes/${address}.json`,
+			));
+			if (owner === "conflict" || (owner === "unclaimed" && exists))
+				return { address, state: "conflict" };
+			if (method === "PUT") {
+				owner = await auth.opsPersonalOwner(workspace, userId, address, true);
+				if (owner !== "owned") return { address, state: "conflict" };
+				const result = await this.#provisionMailbox(address);
+				if (result !== "ready") return { address, state: result };
+				if (!(await auth.assignCustosMailbox(address, address)))
+					return { address, state: "conflict" };
+				return { address, state: "active" };
+			}
+			if (owner === "unclaimed") return { address, state: "unclaimed" };
+			if (method === "DELETE") {
+				await auth.removeCustosMailboxAssignment(address, address);
+				return { address, state: "revoked" };
+			}
+			return {
+				address,
+				state:
+					exists && (await auth.hasOpsPersonalAssignment(address))
+						? "active"
+						: "revoked",
+			};
+		});
+	}
+
 	async provisionCustosMailbox(
 		address: string,
 		domain: string,
