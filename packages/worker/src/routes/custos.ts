@@ -96,7 +96,7 @@ export function handleCustosLogin(
 			}
 
 			const auth = env.MAILBOX.get(env.MAILBOX.idFromName("AUTH"));
-			const session = await auth.loginCustosPilot(
+			const session = await auth.loginCustos(
 				claims.iss,
 				claims.sub,
 				claims.email,
@@ -105,8 +105,10 @@ export function handleCustosLogin(
 			);
 			if (!session) return c.redirect("/login?custos_error=1");
 
-			const key = `mailboxes/${config.mailbox}.json`;
-			await env.BUCKET.put(key, "{}", { onlyIf: { etagDoesNotMatch: "*" } });
+			if (session.isAdmin) {
+				const key = `mailboxes/${config.mailbox}.json`;
+				await env.BUCKET.put(key, "{}", { onlyIf: { etagDoesNotMatch: "*" } });
+			}
 			setCookie(c, custosSessionCookie, session.id, {
 				...cookieOptions,
 				sameSite: "Strict",

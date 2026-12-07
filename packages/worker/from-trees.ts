@@ -1,5 +1,6 @@
 import { EmailExplorer } from "./src/index";
 
+export { OpsMailProvisioning } from "./ops-mail-provisioning";
 export { MailboxDO } from "./src/durableObject/index";
 
 export default EmailExplorer({
@@ -8,7 +9,9 @@ export default EmailExplorer({
 	custos: {
 		issuer: "https://signin.from-trees.com",
 		clientId: "email-explorer-web",
-		origin: "https://ee.from-trees.com",
-		mailbox: "test@ee.from-trees.com",
+		origin: "https://mail.from-trees.com",
+		mailbox: "postmaster@from-trees.com",
+		mailDomain: "from-trees.com",
+		catchAllMailbox: "unmatched@from-trees.com",
 	},
 });

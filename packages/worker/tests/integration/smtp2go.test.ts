@@ -35,7 +35,7 @@ beforeEach(async () => {
 	fetchMock.activate();
 	fetchMock.disableNetConnect();
 	const auth = env.MAILBOX.get(env.MAILBOX.idFromName("AUTH"));
-	const user = await auth.loginCustosPilot(
+	const user = await auth.loginCustos(
 		issuer,
 		"pilot-owner",
 		owner,

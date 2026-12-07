@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { DOQB } from "workers-qb";
+import {
+	ensureMailboxRouting,
+	isManagedAddress,
+	type ProvisionResult,
+} from "../routing";
 import type { Env, Session, User } from "../types";
 import { authMigrations, mailboxMigrations } from "./migrations";
 
@@ -193,64 +198,286 @@ export class MailboxDO extends DurableObject<Env> {
 		);
 	}
 
-	async loginCustosPilot(
+	async loginCustos(
 		issuer: string,
 		subject: string,
 		email: string,
 		approvedEmail: string | undefined,
-		mailbox: string,
+		bootstrapMailbox: string,
 	): Promise<Session | null> {
 		if (!this.#isAuthDO) throw new Error("Not an auth DO");
 		const sql = this.ctx.storage.sql;
 		return this.ctx.storage.transactionSync(() => {
 			const linked = sql
-				.exec<{ issuer: string; subject: string; user_id: string }>(
-					"SELECT issuer, subject, user_id FROM custos_pilot_identity WHERE id = 1",
+				.exec<{ id: string; email: string; is_admin: number }>(
+					`
+				SELECT users.id, users.email, users.is_admin FROM custos_identities
+				JOIN users ON users.id = custos_identities.user_id
+				WHERE issuer = ? AND subject = ?
+				`,
+					issuer,
+					subject,
 				)
 				.toArray()[0];
-			if (linked) {
-				if (linked.issuer !== issuer || linked.subject !== subject) return null;
-				// Preserve the mailbox assignment when the primary sign-in email changes.
-				const user = sql
-					.exec<{ email: string }>(
-						"SELECT email FROM users WHERE id = ?",
-						linked.user_id,
-					)
-					.toArray()[0];
-				return user
-					? this.#createSession(linked.user_id, user.email, false)
-					: null;
-			}
+			// Account links survive a verified primary email change.
+			if (linked) return this.#custosSession(linked);
 
+			const canonicalEmail = email.trim().toLowerCase();
+			const candidate = this.#custosUserByEmail(canonicalEmail);
+			const bootstrap =
+				approvedEmail?.trim().toLowerCase() === canonicalEmail &&
+				!sql.exec("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1").toArray()
+					.length;
+			const user =
+				candidate ??
+				(bootstrap ? this.#insertCustosUser(canonicalEmail, true) : null);
+			if (!user || user.password_hash !== "custos-only") return null;
 			if (
-				!approvedEmail ||
-				email.toLowerCase() !== approvedEmail.trim().toLowerCase()
+				sql
+					.exec("SELECT 1 FROM custos_identities WHERE user_id = ?", user.id)
+					.toArray().length
 			) {
 				return null;
 			}
-			const userId = crypto.randomUUID();
-			const now = Date.now();
-			sql.exec(
-				"INSERT INTO users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-				userId,
+
+			if (bootstrap) {
+				user.is_admin = 1;
+				sql.exec("UPDATE users SET is_admin = 1 WHERE id = ?", user.id);
+				sql.exec(
+					"INSERT OR IGNORE INTO user_mailboxes (user_id, mailbox_id, role) VALUES (?, ?, 'owner')",
+					user.id,
+					bootstrapMailbox,
+				);
+			}
+			const session = this.#custosSession(user);
+			if (session) {
+				sql.exec(
+					"INSERT INTO custos_identities (issuer, subject, user_id) VALUES (?, ?, ?)",
+					issuer,
+					subject,
+					user.id,
+				);
+			}
+			return session;
+		});
+	}
+
+	#custosSession(user: {
+		id: string;
+		email: string;
+		is_admin: number;
+	}): Session | null {
+		const isAdmin = user.is_admin === 1;
+		const hasMailbox =
+			this.ctx.storage.sql
+				.exec("SELECT 1 FROM user_mailboxes WHERE user_id = ? LIMIT 1", user.id)
+				.toArray().length > 0;
+		return isAdmin || hasMailbox
+			? this.#createSession(user.id, user.email, isAdmin)
+			: null;
+	}
+
+	#custosUserByEmail(email: string) {
+		return this.ctx.storage.sql
+			.exec<{
+				id: string;
+				email: string;
+				is_admin: number;
+				password_hash: string;
+			}>(
+				"SELECT id, email, is_admin, password_hash FROM users WHERE LOWER(email) = ?",
 				email,
-				"custos-only",
-				now,
-				now,
-			);
-			sql.exec(
-				"INSERT INTO custos_pilot_identity (id, issuer, subject, user_id) VALUES (1, ?, ?, ?)",
-				issuer,
-				subject,
-				userId,
-			);
-			sql.exec(
-				"INSERT INTO user_mailboxes (user_id, mailbox_id, role) VALUES (?, ?, 'owner')",
-				userId,
+			)
+			.toArray()[0];
+	}
+
+	#insertCustosUser(email: string, admin = false) {
+		const user = {
+			id: crypto.randomUUID(),
+			email,
+			is_admin: admin ? 1 : 0,
+			password_hash: "custos-only",
+		};
+		const now = Date.now();
+		this.ctx.storage.sql.exec(
+			"INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			user.id,
+			email,
+			user.is_admin,
+			user.password_hash,
+			now,
+			now,
+		);
+		return user;
+	}
+
+	async listCustosAssignments() {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		return this.ctx.storage.sql
+			.exec<{ mailbox_id: string; email: string }>(`
+			SELECT user_mailboxes.mailbox_id, users.email FROM user_mailboxes JOIN users ON users.id = user_mailboxes.user_id
+			ORDER BY users.email`)
+			.toArray();
+	}
+
+	async assignCustosMailbox(mailbox: string, email: string): Promise<boolean> {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		return this.ctx.storage.transactionSync(() => {
+			const user =
+				this.#custosUserByEmail(email) ?? this.#insertCustosUser(email);
+			if (user.password_hash !== "custos-only") return false;
+			this.ctx.storage.sql.exec(
+				"INSERT OR IGNORE INTO user_mailboxes (user_id, mailbox_id, role) VALUES (?, ?, 'write')",
+				user.id,
 				mailbox,
 			);
-			return this.#createSession(userId, email, false);
+			return true;
 		});
+	}
+
+	async removeCustosMailboxAssignment(
+		mailbox: string,
+		email: string,
+	): Promise<void> {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		this.ctx.storage.sql.exec(
+			"DELETE FROM user_mailboxes WHERE mailbox_id = ? AND user_id IN (SELECT id FROM users WHERE LOWER(email) = ?)",
+			mailbox,
+			email,
+		);
+	}
+
+	async opsPersonalOwner(
+		workspace: string,
+		userId: string,
+		address: string,
+		reserve = false,
+	) {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		return this.ctx.storage.transactionSync(() => {
+			const sql = this.ctx.storage.sql;
+			sql.exec(`CREATE TABLE IF NOT EXISTS ops_personal_mailboxes (
+				workspace TEXT NOT NULL, user_id TEXT NOT NULL, address TEXT NOT NULL UNIQUE,
+				PRIMARY KEY(workspace,user_id)
+			)`);
+			const current = sql
+				.exec<{ workspace: string; user_id: string; address: string }>(
+					"SELECT * FROM ops_personal_mailboxes WHERE address=? OR (workspace=? AND user_id=?)",
+					address,
+					workspace,
+					userId,
+				)
+				.toArray();
+			if (current.length > 0) {
+				const row = current[0];
+				return current.length === 1 &&
+					row.address === address &&
+					row.workspace === workspace &&
+					row.user_id === userId
+					? "owned"
+					: "conflict";
+			}
+			if (!reserve) return "unclaimed";
+			sql.exec(
+				"INSERT INTO ops_personal_mailboxes (workspace,user_id,address) VALUES (?,?,?)",
+				workspace,
+				userId,
+				address,
+			);
+			return "owned";
+		});
+	}
+
+	async hasOpsPersonalAssignment(address: string) {
+		if (!this.#isAuthDO) throw new Error("Not an auth DO");
+		return (
+			this.ctx.storage.sql
+				.exec(
+					`SELECT 1 FROM user_mailboxes m
+			JOIN users u ON u.id=m.user_id WHERE m.mailbox_id=? AND u.email=?`,
+					address,
+					address,
+				)
+				.toArray().length > 0
+		);
+	}
+
+	async manageOpsPersonalMailbox(
+		workspace: string,
+		userId: string,
+		address: string,
+		domain: string,
+		method: "GET" | "PUT" | "DELETE",
+	): Promise<{
+		address: string;
+		state: "unclaimed" | "active" | "revoked" | "conflict" | "unavailable";
+	}> {
+		if (
+			!this.ctx.id.equals(this.env.MAILBOX.idFromName(address)) ||
+			!isManagedAddress(address, domain)
+		)
+			return { address, state: "unavailable" };
+		return this.ctx.blockConcurrencyWhile(async () => {
+			const auth = this.env.MAILBOX.get(this.env.MAILBOX.idFromName("AUTH"));
+			let owner = await auth.opsPersonalOwner(workspace, userId, address);
+			const exists = !!(await this.env.BUCKET.head(
+				`mailboxes/${address}.json`,
+			));
+			if (owner === "conflict" || (owner === "unclaimed" && exists))
+				return { address, state: "conflict" };
+			if (method === "PUT") {
+				owner = await auth.opsPersonalOwner(workspace, userId, address, true);
+				if (owner !== "owned") return { address, state: "conflict" };
+				const result = await this.#provisionMailbox(address);
+				if (result !== "ready") return { address, state: result };
+				if (!(await auth.assignCustosMailbox(address, address)))
+					return { address, state: "conflict" };
+				return { address, state: "active" };
+			}
+			if (owner === "unclaimed") return { address, state: "unclaimed" };
+			if (method === "DELETE") {
+				await auth.removeCustosMailboxAssignment(address, address);
+				return { address, state: "revoked" };
+			}
+			return {
+				address,
+				state:
+					exists && (await auth.hasOpsPersonalAssignment(address))
+						? "active"
+						: "revoked",
+			};
+		});
+	}
+
+	async provisionCustosMailbox(
+		address: string,
+		domain: string,
+	): Promise<ProvisionResult> {
+		if (
+			!this.ctx.id.equals(this.env.MAILBOX.idFromName(address)) ||
+			!isManagedAddress(address, domain)
+		) {
+			return "unavailable";
+		}
+		return this.ctx.blockConcurrencyWhile(() =>
+			this.#provisionMailbox(address),
+		);
+	}
+
+	async #provisionMailbox(address: string): Promise<ProvisionResult> {
+		const key = `mailboxes/${address}.json`;
+		try {
+			if (await this.env.BUCKET.head(key)) return "ready";
+			const result = await ensureMailboxRouting(this.env, address);
+			if (result === "ready") {
+				await this.env.BUCKET.put(key, "{}", {
+					onlyIf: { etagDoesNotMatch: "*" },
+				});
+			}
+			return result;
+		} catch {
+			return "unavailable";
+		}
 	}
 
 	#createSession(userId: string, email: string, isAdmin: boolean): Session {

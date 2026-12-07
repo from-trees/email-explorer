@@ -19,7 +19,9 @@ import {
 	PutUser,
 } from "./routes/auth";
 import { custosSessionCookie, handleCustosLogin } from "./routes/custos";
+import { custosAdmin } from "./routes/custos-admin";
 import { PostForwardEmail, PostReplyEmail } from "./routes/reply-forward";
+import { isManagedAddress, mailboxDomain } from "./routing";
 import type { EmailExplorerOptions, Env, Session } from "./types";
 
 type AppContext = Context<{ Bindings: Env; Variables: { session?: Session } }>;
@@ -216,7 +218,7 @@ class GetMailboxes extends OpenAPIRoute {
 		});
 
 		// If no session (auth disabled) or user is admin, return all mailboxes
-		if (!session || session.isAdmin) {
+		if (!session || (session.isAdmin && !c.env.config?.custos)) {
 			return c.json(allMailboxes);
 		}
 
@@ -1612,6 +1614,7 @@ function requiresSession(pathname: string): boolean {
 
 const app = new Hono<{ Bindings: Env; Variables: { session?: Session } }>();
 app.use("/api/*", cors());
+app.route("/api/v1/custos-admin", custosAdmin);
 const openapi = fromHono(app);
 
 // Auth endpoints
@@ -1681,6 +1684,7 @@ async function receiveEmail(
 	event: { raw: ReadableStream; rawSize: number },
 	env: Env,
 	envelopeRecipient?: string,
+	storageMailbox?: string,
 ) {
 	const rawEmail = await streamToArrayBuffer(event.raw, event.rawSize);
 	const parser = new PostalMime();
@@ -1695,13 +1699,14 @@ async function receiveEmail(
 		throw new Error("received email with empty to");
 	}
 
-	const mailboxId = envelopeRecipient ?? parsedEmail.to?.[0]?.address ?? "";
+	const recipient = envelopeRecipient ?? parsedEmail.to?.[0]?.address ?? "";
+	const mailboxId = storageMailbox ?? recipient;
 	const messageId = crypto.randomUUID();
 
 	const key = `mailboxes/${mailboxId}.json`;
 	const obj = await env.BUCKET.head(key);
 	if (!obj) {
-		await env.BUCKET.put(key, JSON.stringify({}));
+		await env.BUCKET.put(key, "{}", { onlyIf: { etagDoesNotMatch: "*" } });
 	}
 
 	const ns = env.MAILBOX;
@@ -1746,7 +1751,7 @@ async function receiveEmail(
 			id: messageId,
 			subject: parsedEmail.subject || "",
 			sender: parsedEmail.from?.address || "",
-			recipient: mailboxId,
+			recipient,
 			date: new Date().toISOString(),
 			body: parsedEmail.html || parsedEmail.text || "",
 			in_reply_to: inReplyTo,
@@ -1785,12 +1790,33 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 			},
 			env: Env,
 		) {
-			const mailbox = options.custos?.mailbox;
-			if (mailbox && event.to?.toLowerCase() !== mailbox) {
-				event.setReject?.("Unknown mailbox");
+			if (!options.custos) {
+				await receiveEmail(event, env);
 				return;
 			}
-			await receiveEmail(event, env, mailbox);
+			const address = event.to?.toLowerCase() ?? "";
+			const domain = mailboxDomain(options.custos);
+			if (
+				isManagedAddress(address, domain) &&
+				(address === options.custos.mailbox ||
+					(await env.BUCKET.head(`mailboxes/${address}.json`)))
+			) {
+				await receiveEmail(event, env, address);
+				return;
+			}
+
+			const at = address.lastIndexOf("@");
+			const fallback = options.custos.catchAllMailbox;
+			if (
+				at > 0 &&
+				address.slice(at + 1) === domain &&
+				fallback &&
+				isManagedAddress(fallback, domain)
+			) {
+				await receiveEmail(event, env, address, fallback);
+				return;
+			}
+			event.setReject?.("Unknown mailbox");
 		},
 		async fetch(request: Request, env: Env, context: ExecutionContext) {
 			// Make options available to routes via env
@@ -1811,7 +1837,10 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 						"/api/v1/auth/reset-password",
 						"/api/v1/debug/create-mailbox",
 					].includes(authPath) ||
-					(authPath === "/api/v1/mailboxes" && request.method === "POST")
+					authPath.startsWith("/api/v1/auth/admin/") ||
+					(authPath === "/api/v1/mailboxes" && request.method === "POST") ||
+					(request.method === "DELETE" &&
+						/^\/api\/v1\/mailboxes\/[^/]+$/.test(authPath))
 				) {
 					return new Response(null, { status: 404 });
 				}
@@ -1846,7 +1875,7 @@ export function EmailExplorer(_options: EmailExplorerOptions = {}) {
 
 				// Middleware to check mailbox access for non-admin users
 				const checkMailboxAccess = async (c: any, next: any) => {
-					if (session.isAdmin) {
+					if (session.isAdmin && !options.custos) {
 						await next();
 						return;
 					}

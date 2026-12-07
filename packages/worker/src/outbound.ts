@@ -1,5 +1,6 @@
 import { EmailMessage } from "cloudflare:email";
 import { buildMimeMessage, type MimeMessageOptions } from "./mime-builder";
+import { isManagedAddress, mailboxDomain } from "./routing";
 import type { Env } from "./types";
 
 type SendFailure = { error: string; status: 400 | 500 | 502 | 503 };
@@ -11,7 +12,8 @@ export async function sendMailboxMessage(
 ): Promise<SendFailure | null> {
 	if (
 		env.config?.custos &&
-		(mailboxId !== env.config.custos.mailbox || message.from !== mailboxId)
+		(!isManagedAddress(mailboxId, mailboxDomain(env.config.custos)) ||
+			message.from !== mailboxId)
 	) {
 		return { error: "Choose your own mailbox as the sender.", status: 400 };
 	}

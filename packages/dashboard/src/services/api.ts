@@ -66,6 +66,22 @@ export default {
 		delete apiClient.defaults.headers.common["Authorization"];
 	},
 
+	listCustosMailboxes: () =>
+		apiClient.get<{
+			domain: string;
+			mailboxes: { address: string; assignees: string[] }[];
+		}>("/api/v1/custos-admin/mailboxes"),
+	createCustosMailbox: (localPart: string) =>
+		apiClient.post<{ address: string }>("/api/v1/custos-admin/mailboxes", {
+			localPart,
+		}),
+	setCustosMailboxAccess: (address: string, email: string, grant: boolean) =>
+		apiClient.request({
+			method: grant ? "PUT" : "DELETE",
+			url: `/api/v1/custos-admin/mailboxes/${encodeURIComponent(address)}/assignments`,
+			data: { email },
+		}),
+
 	// Mailboxes
 	listMailboxes: () => apiClient.get("/api/v1/mailboxes"),
 	createMailbox: (email: string, name: string, settings?: any) =>
