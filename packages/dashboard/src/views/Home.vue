@@ -52,7 +52,12 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
             </svg>
           </div>
-          <h2 class="text-xl font-bold text-gray-900 dark:text-white mb-2 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-300">{{ mailbox.name }}</h2>
+          <h2 class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xl font-bold text-gray-900 dark:text-white mb-2 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-300">
+            <span class="break-all">{{ mailbox.name }}</span>
+            <span v-if="mailbox.unreadCount != null" class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
+              {{ mailbox.unreadCount }}<span class="sr-only"> unread</span>
+            </span>
+          </h2>
           <p class="text-sm text-gray-600 dark:text-gray-400 flex items-center">
             <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
@@ -162,7 +167,7 @@
 
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useAppSettings } from "@/composables/useAppSettings";
 import { useToast } from "@/composables/useToast";
@@ -183,9 +188,19 @@ const newMailboxName = ref("");
 const isCreatingMailbox = ref(false);
 const createError = ref<string | null>(null);
 
+let refreshInterval: ReturnType<typeof setInterval>;
+
 onMounted(() => {
-	mailboxStore.fetchMailboxes();
+	void mailboxStore
+		.fetchMailboxes()
+		.catch(() => showErrorToast("Could not load mailboxes"));
+	refreshInterval = setInterval(() => {
+		if (!document.hidden)
+			void mailboxStore.fetchMailboxes().catch(console.error);
+	}, 30000);
 });
+
+onUnmounted(() => clearInterval(refreshInterval));
 
 const openCreateMailboxModal = () => {
 	isCreateModalOpen.value = true;

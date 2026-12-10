@@ -33,6 +33,7 @@ const MailboxSchema = z.object({
 	id: z.string(),
 	email: z.string(),
 	name: z.string(),
+	unreadCount: z.number().int().nonnegative().nullable(),
 });
 
 const MailboxDetailsSchema = z.object({
@@ -217,18 +218,40 @@ class GetMailboxes extends OpenAPIRoute {
 			};
 		});
 
-		// If no session (auth disabled) or user is admin, return all mailboxes
-		if (!session || (session.isAdmin && !c.env.config?.custos)) {
-			return c.json(allMailboxes);
+		const ns = c.env.MAILBOX;
+		let visibleMailboxes = allMailboxes;
+		if (session && (!session.isAdmin || c.env.config?.custos)) {
+			const authDO = ns.get(ns.idFromName("AUTH"));
+			const userMailboxes = await authDO.getUserMailboxes(session.userId);
+			const allowedMailboxIds = new Set(userMailboxes.map((m) => m.mailboxId));
+			visibleMailboxes = allMailboxes.filter((m) =>
+				allowedMailboxIds.has(m.id),
+			);
 		}
 
-		// Non-admin users can only see mailboxes they have access to
-		const authId = c.env.MAILBOX.idFromName("AUTH");
-		const authDO = c.env.MAILBOX.get(authId);
-		const userMailboxes = await authDO.getUserMailboxes(session.userId);
-		const allowedMailboxIds = new Set(userMailboxes.map((m) => m.mailboxId));
-
-		return c.json(allMailboxes.filter((m) => allowedMailboxIds.has(m.id)));
+		const mailboxes: Array<
+			(typeof allMailboxes)[number] & { unreadCount: number | null }
+		> = [];
+		for (let offset = 0; offset < visibleMailboxes.length; offset += 20) {
+			const batch = visibleMailboxes.slice(offset, offset + 20);
+			mailboxes.push(
+				...(await Promise.all(
+					batch.map(async (mailbox) => {
+						try {
+							const stub = ns.get(ns.idFromName(mailbox.id));
+							return {
+								...mailbox,
+								unreadCount: await stub.countUnreadEmails(),
+							};
+						} catch (error) {
+							console.error("Failed to count unread messages", error);
+							return { ...mailbox, unreadCount: null };
+						}
+					}),
+				)),
+			);
+		}
+		return c.json(mailboxes);
 	}
 }
 

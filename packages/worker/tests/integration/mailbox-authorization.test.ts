@@ -1,4 +1,4 @@
-import { env, SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 describe("Mailbox Authorization Regression Tests (Issue #19)", () => {
@@ -114,6 +114,61 @@ describe("Mailbox Authorization Regression Tests (Issue #19)", () => {
 			// Non-admin user should only see the mailbox they have access to
 			expect(mailboxes.length).toBe(1);
 			expect(mailboxes[0].id).toBe("allowed@test.com");
+		});
+
+		it("counts unread messages across visible mailbox folders except Trash", async () => {
+			const { userToken } = await setupUsersAndMailboxes();
+			const address = "allowed@test.com";
+			// @ts-expect-error The test runtime supplies the Worker bindings.
+			const namespace = env.MAILBOX;
+			const stub = namespace.get(namespace.idFromName(address));
+			await runInDurableObject(stub, (_instance, state) => {
+				state.storage.sql.exec(`
+					INSERT INTO emails (id, folder_id, read) VALUES
+						('unread-inbox', 'inbox', NULL),
+						('unread-archive', 'archive', 0),
+						('read-inbox', 'inbox', 1),
+						('unread-trash', 'trash', 0)
+				`);
+			});
+
+			const base = "http://local.test/api/v1/mailboxes";
+			const listMailboxes = async () => {
+				const response = await authenticatedFetch(base, userToken);
+				expect(response.status).toBe(200);
+				return response.json();
+			};
+			expect(await listMailboxes()).toEqual([
+				expect.objectContaining({ id: address, unreadCount: 2 }),
+			]);
+
+			const markRead = await authenticatedFetch(
+				`${base}/${address}/emails/unread-inbox`,
+				userToken,
+				{
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ read: true }),
+				},
+			);
+			expect(markRead.status).toBe(200);
+			expect(await listMailboxes()).toEqual([
+				expect.objectContaining({ id: address, unreadCount: 1 }),
+			]);
+
+			const moveToTrash = await authenticatedFetch(
+				`${base}/${address}/emails/unread-archive/move`,
+				userToken,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ folderId: "trash" }),
+				},
+			);
+			expect(moveToTrash.status).toBe(200);
+			expect(await listMailboxes()).toEqual([
+				expect.objectContaining({ id: address, unreadCount: 0 }),
+			]);
 		});
 
 		it("should return all mailboxes for admin users", async () => {

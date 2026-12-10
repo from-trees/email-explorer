@@ -691,6 +691,14 @@ export class MailboxDO extends DurableObject<Env> {
 		);
 	}
 
+	async countUnreadEmails() {
+		return this.ctx.storage.sql
+			.exec<{ count: number }>(
+				"SELECT COUNT(*) AS count FROM emails WHERE COALESCE(read, 0) = 0 AND folder_id != 'trash'",
+			)
+			.one().count;
+	}
+
 	async getEmails(options: GetEmailsOptions = {}) {
 		const {
 			folder,

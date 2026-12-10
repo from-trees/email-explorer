@@ -5,15 +5,18 @@ import type { Folder } from "@/types";
 export const useFolderStore = defineStore("folders", {
 	state: () => ({
 		folders: [] as Folder[],
+		mailboxId: "",
 	}),
 	actions: {
 		async fetchFolders(mailboxId: string) {
+			if (mailboxId !== this.mailboxId) this.folders = [];
+			this.mailboxId = mailboxId;
 			const response = await api.listFolders(mailboxId);
-			this.folders = response.data;
+			if (mailboxId === this.mailboxId) this.folders = response.data;
 		},
 		async createFolder(mailboxId: string, name: string) {
 			const response = await api.createFolder(mailboxId, name);
-			this.folders.push(response.data);
+			if (mailboxId === this.mailboxId) this.folders.push(response.data);
 		},
 		async updateFolder(mailboxId: string, id: string, name: string) {
 			const response = await api.updateFolder(mailboxId, id, name);

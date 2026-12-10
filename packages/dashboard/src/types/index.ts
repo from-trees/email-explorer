@@ -16,6 +16,7 @@ export interface Mailbox {
 	email: string;
 	name: string;
 	settings?: MailboxSettings;
+	unreadCount?: number | null;
 }
 
 export interface Email {

@@ -59,6 +59,13 @@ export const mailboxMigrations: Migration[] = [
             CREATE INDEX idx_emails_in_reply_to ON emails(in_reply_to);
         `,
 	},
+	{
+		name: "3_index_unread_emails",
+		sql: `
+			CREATE INDEX idx_emails_unread ON emails (folder_id)
+				WHERE COALESCE(read, 0) = 0 AND folder_id != 'trash';
+		`,
+	},
 ];
 
 export const authMigrations: Migration[] = [
