@@ -68,7 +68,7 @@ const busy = ref(false);
 
 function errorText(value: unknown) {
 	return isAxiosError<{ error?: string }>(value)
-		? value.response?.data?.error ?? "Could not update mailboxes. Try again."
+		? (value.response?.data?.error ?? "Could not update mailboxes. Try again.")
 		: "Could not update mailboxes. Try again.";
 }
 
@@ -114,7 +114,9 @@ function updateAccess(address: string, employee: string, grant: boolean) {
 	return perform(async () => {
 		await api.setCustosMailboxAccess(address, employee, grant);
 		if (grant) assignment[address] = "";
-		return grant ? `Assigned ${address} to ${employee}.` : `Removed access for ${employee}.`;
+		return grant
+			? `Assigned ${address} to ${employee}.`
+			: `Removed access for ${employee}.`;
 	});
 }
 </script>
