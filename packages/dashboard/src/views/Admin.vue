@@ -266,9 +266,14 @@ const accessLoading = ref(false);
 const accessError = ref("");
 const accessSuccess = ref("");
 
-watch(() => settings.value?.auth.custosEnabled ?? (settings.value ? false : undefined), (custosEnabled) => {
-	if (custosEnabled === false) loadUsers();
-}, { immediate: true });
+watch(
+	() =>
+		settings.value?.auth.custosEnabled ?? (settings.value ? false : undefined),
+	(custosEnabled) => {
+		if (custosEnabled === false) loadUsers();
+	},
+	{ immediate: true },
+);
 
 async function handleRegisterUser() {
 	registerLoading.value = true;

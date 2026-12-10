@@ -106,7 +106,7 @@
 
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, onMounted } from "vue";
+import { computed, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useFolderStore } from "@/stores/folders";
 import { useUIStore } from "@/stores/ui";
@@ -123,9 +123,15 @@ const customFolders = computed(() => {
 	);
 });
 
-onMounted(() => {
-	folderStore.fetchFolders(route.params.mailboxId as string);
-});
+watch(
+	() => route.params.mailboxId,
+	(mailboxId) => {
+		if (typeof mailboxId === "string") {
+			void folderStore.fetchFolders(mailboxId).catch(console.error);
+		}
+	},
+	{ immediate: true },
+);
 
 const openComposeModal = () => {
 	uiStore.openComposeModal();

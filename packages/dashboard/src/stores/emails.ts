@@ -7,15 +7,17 @@ export const useEmailStore = defineStore("emails", {
 		emails: [] as Email[],
 		currentEmail: null as Email | null,
 		isRefreshing: false,
+		listRequest: 0,
 	}),
 	actions: {
 		async fetchEmails(mailboxId: string, params: any) {
+			const request = ++this.listRequest;
 			this.isRefreshing = true;
 			try {
 				const response = await api.listEmails(mailboxId, params);
-				this.emails = response.data;
+				if (request === this.listRequest) this.emails = response.data;
 			} finally {
-				this.isRefreshing = false;
+				if (request === this.listRequest) this.isRefreshing = false;
 			}
 		},
 		async fetchEmail(mailboxId: string, id: string) {

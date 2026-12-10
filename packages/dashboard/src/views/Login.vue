@@ -85,8 +85,11 @@ import { useAuthStore } from "@/stores/auth";
 
 const router = useRouter();
 const authStore = useAuthStore();
-const { settings, isRegistrationEnabled, isAccountRecoveryEnabled } = useAppSettings();
-const custosError = new URLSearchParams(window.location.search).has("custos_error");
+const { settings, isRegistrationEnabled, isAccountRecoveryEnabled } =
+	useAppSettings();
+const custosError = new URLSearchParams(window.location.search).has(
+	"custos_error",
+);
 
 const email = ref("");
 const password = ref("");
